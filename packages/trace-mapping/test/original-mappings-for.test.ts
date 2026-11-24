@@ -233,6 +233,22 @@ describe('originalMappingsFor', () => {
       ]);
     });
 
+    it('a point mapping before the needle covers all of it, like one at its start', () => {
+      // [D-1 -> E] covers every column of [D, D+4), so it is [D -> E].
+      const child = map([[[D - 1, 0, 0, E]]], [[]]);
+      const needle = span(pos(0, D), pos(0, D + 4));
+      const pieces = originalMappingsFor(child, needle);
+      assert.deepEqual(summary(pieces), [['point', `0:${D}`, `0:${E}`]]);
+      assertAgrees(pieces, needle, (p) => lookup(child, p));
+
+      // The same through an outer range [C, C+4) -> [D, D+4): [C -> E].
+      const outer = map([[[C, 0, 0, D], [C + 4]]], [[0]]);
+      const top = span(pos(0, C), pos(0, C + 4));
+      const composed = chain([outer, child], top);
+      assert.deepEqual(summary(composed), [['point', `0:${C}`, `0:${E}`]]);
+      assertAgrees(composed, top, (p) => pointwise([outer, child], p));
+    });
+
     it('reports every segment, even ones sharing a column', () => {
       const child = map([[[D, 0, 0, E], [D], [D + 2, 0, 0, F]]], [[]]);
       assert.deepEqual(summary(originalMappingsFor(child, span(pos(0, D), pos(0, D + 4)))), [
@@ -259,6 +275,85 @@ describe('originalMappingsFor', () => {
         ['point', `0:${D + 3}`, `0:${K}`], // doc: C+3 -> K
         ['point', `0:${D + 4}`, 'null'], // the middle's sourceless segment
         ['point', `0:${D + 7}`, 'null'], // G has nothing in the bottom
+      ]);
+    });
+  });
+
+  describe('mappings around the needle', () => {
+    // Every case looks up [D, D+10). A range only ends at the next segment, so
+    // a range "ending before the needle" is closed by a sourceless [D-3].
+    const needle = span(pos(0, D), pos(0, D + 10));
+    const check = (child: TraceMap, expected: string[][]) => {
+      const pieces = originalMappingsFor(child, needle);
+      assert.deepEqual(summary(pieces), expected);
+      assertAgrees(pieces, needle, (p) => lookup(child, p));
+    };
+
+    it('a point before the needle, then a range intersecting it', () => {
+      const child = map([[[D - 3, 0, 0, E], [D + 4, 0, 0, F], [D + 20]]], [[1]]);
+      check(child, [
+        ['point', `0:${D}`, `0:${E}`],
+        ['range', `0:${D + 4}-0:${D + 10}`, `0:${F}-0:${F + 6}`],
+      ]);
+    });
+
+    it('a point before the needle, then a point inside it', () => {
+      const child = map(
+        [
+          [
+            [D - 3, 0, 0, E],
+            [D + 4, 0, 0, F],
+          ],
+        ],
+        [[]],
+      );
+      check(child, [
+        ['point', `0:${D}`, `0:${E}`],
+        ['point', `0:${D + 4}`, `0:${F}`],
+      ]);
+    });
+
+    it('a point before the needle, and a point after it', () => {
+      const child = map(
+        [
+          [
+            [D - 3, 0, 0, E],
+            [D + 12, 0, 0, F],
+          ],
+        ],
+        [[]],
+      );
+      check(child, [['point', `0:${D}`, `0:${E}`]]);
+    });
+
+    it('a range ending before the needle', () => {
+      const child = map([[[D - 8, 0, 0, G], [D - 3]]], [[0]]);
+      check(child, [['point', `0:${D}`, 'null']]);
+    });
+
+    it('a range ending before the needle, then a range intersecting it', () => {
+      const child = map([[[D - 8, 0, 0, G], [D - 3], [D + 4, 0, 0, F], [D + 20]]], [[0, 2]]);
+      check(child, [
+        ['point', `0:${D}`, 'null'],
+        ['range', `0:${D + 4}-0:${D + 10}`, `0:${F}-0:${F + 6}`],
+      ]);
+    });
+
+    it('a range ending before the needle, and a range after it', () => {
+      const child = map([[[D - 8, 0, 0, G], [D - 3], [D + 12, 0, 0, F], [D + 20]]], [[0, 2]]);
+      check(child, [['point', `0:${D}`, 'null']]);
+    });
+
+    it('nothing before the needle, then a range intersecting its end', () => {
+      const child = map([[[D + 4, 0, 0, F], [D + 20]]], [[0]]);
+      check(child, [['range', `0:${D + 4}-0:${D + 10}`, `0:${F}-0:${F + 6}`]]);
+    });
+
+    it('nothing before the needle, then a range ending inside it', () => {
+      const child = map([[[D + 4, 0, 0, F], [D + 7]]], [[0]]);
+      check(child, [
+        ['range', `0:${D + 4}-0:${D + 7}`, `0:${F}-0:${F + 3}`],
+        ['point', `0:${D + 7}`, 'null'],
       ]);
     });
   });
