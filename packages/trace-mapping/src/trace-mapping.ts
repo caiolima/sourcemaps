@@ -408,6 +408,7 @@ export function originalMappingsFor(map: TraceMap, needle: RangeNeedle): Origina
 
   const decoded = decodedMappings(map);
   const rangeSegments = initRangeSegments(map, decoded);
+  const memo = cast(map)._decodedMemo;
 
   // Each segment inside the needle is a mapping that starts where it is, even
   // if another one shares its column. A range mapping always ends at the next
@@ -415,9 +416,15 @@ export function originalMappingsFor(map: TraceMap, needle: RangeNeedle): Origina
   const pieces: { segment: SourceMapSegment | null; start: Position; end: Position }[] = [];
   for (let line = sLine; line <= eLine && line < decoded.length; line++) {
     const segments = decoded[line];
-    for (let i = 0; i < segments.length; i++) {
+    let i = 0;
+    if (line === sLine) {
+      // Binary search the first segment at or after the start, so a long line
+      // (as in minified code) isn't scanned from its beginning on every call.
+      i = memoizedBinarySearchSegments(segments, sCol, memo, sLine);
+      i = bsFound ? lowerBound(segments, sCol, i) : i + 1;
+    }
+    for (; i < segments.length; i++) {
       const col = segments[i][COLUMN];
-      if (line === sLine && col < sCol) continue;
       if (line === eLine && col >= eCol) break;
       const last = pieces[pieces.length - 1];
       if (last) last.end = [line, col];
@@ -429,10 +436,11 @@ export function originalMappingsFor(map: TraceMap, needle: RangeNeedle): Origina
   // a mapping that started before it, or by nothing.
   const first = pieces[0];
   if (!first || first.start[0] !== sLine || first.start[1] !== sCol) {
+    // Same line and column as the search above, so the memo answers it.
     const segment = traceSegmentInternal(
       decoded,
       rangeSegments,
-      cast(map)._decodedMemo,
+      memo,
       sLine,
       sCol,
       GREATEST_LOWER_BOUND,
