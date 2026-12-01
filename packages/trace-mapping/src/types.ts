@@ -75,17 +75,22 @@ export type RangeNeedle = SegmentRange & { generated?: { start: SegmentPosition 
 
 /**
  * One mapping found by `originalMappingsFor`, in generated order. All
- * positions are 0-based.
+ * positions are 0-based. Every piece has the same shape: `generated` is where
+ * it is in the generated code, and `[start, end)` where it is in the source.
  *
  * - `range`: a range mapping intersected with the needle. Every generated
  *   position in `generated` projects linearly onto `[start, end)` in the source.
- * - `point`: a normal mapping, at the generated position where it starts (or
- *   at the needle's start, for a mapping that started before the needle). A
- *   sourceless mapping is a point whose source, line, column and name are null.
+ * - `point`: a normal mapping, at `generated.start` (or at the needle's start,
+ *   for a mapping that started before the needle). It is a zero-width range on
+ *   both sides: `generated.end` is `generated.start`, and `end` is `start`. A
+ *   sourceless mapping is a point whose source, start, end and name are null.
+ *
+ * A piece with a source can be passed as-is as the needle for the next map. A
+ * point's zero-width needle looks up a single position.
  */
 export type OriginalMappingPiece =
   | {
-      type: 'range';
+      type: 'range' | 'point';
       generated: SegmentRange;
       sourcesIndex: number;
       source: string | null;
@@ -95,20 +100,11 @@ export type OriginalMappingPiece =
     }
   | {
       type: 'point';
-      generated: SegmentPosition;
-      sourcesIndex: number;
-      source: string | null;
-      line: number;
-      column: number;
-      name: string | null;
-    }
-  | {
-      type: 'point';
-      generated: SegmentPosition;
+      generated: SegmentRange;
       sourcesIndex: null;
       source: null;
-      line: null;
-      column: null;
+      start: null;
+      end: null;
       name: null;
     };
 

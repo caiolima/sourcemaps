@@ -389,10 +389,12 @@ type Position = [line: number, column: number];
  * there, or as a range cut at `start`. Positions no mapping covers aren't
  * reported.
  *
+ * Every result has the same shape: a point is a zero-width range.
+ *
  * Lines and columns are 0-based. If the needle has a `generated` start (such as
- * a `range` result traced from another map), the results' generated positions
- * are reported relative to it, so the results of a range can be traced into
- * the next map by passing them back in.
+ * a result traced from another map), the results' generated positions are
+ * reported relative to it, so the results can be traced into the next map by
+ * passing them back in.
  */
 export function originalMappingsFor(map: TraceMap, needle: RangeNeedle): OriginalMappingPiece[] {
   const { start, end } = needle;
@@ -463,61 +465,43 @@ export function originalMappingsFor(map: TraceMap, needle: RangeNeedle): Origina
   for (const { segment, start, end } of pieces) {
     if (segment == null) continue;
 
-    const generated = generatedAt(start);
+    // A point is a zero-width range, on both sides.
+    const at = generatedAt(start);
     if (segment.length === 1) {
       result.push({
         type: 'point',
-        generated,
+        generated: { start: at, end: at },
         sourcesIndex: null,
         source: null,
-        line: null,
-        column: null,
+        start: null,
+        end: null,
         name: null,
       });
       continue;
     }
 
-    const sourcesIndex = segment[SOURCES_INDEX];
-    const source = resolvedSources[sourcesIndex];
-    const name = segment.length === 5 ? names[segment[NAMES_INDEX]] : null;
+    let type: 'point' | 'range' = 'point';
+    let s = segment;
+    let e = segment;
     const rangeLine = rangeSegments.get(segment);
-    if (rangeLine === undefined) {
-      result.push({
-        type: 'point',
-        generated,
-        sourcesIndex,
-        source,
-        line: segment[SOURCE_LINE],
-        column: segment[SOURCE_COLUMN],
-        name,
-      });
-      continue;
+    if (rangeLine !== undefined) {
+      s = e = rangeOffset(segment, rangeLine, start[0], start[1])!;
+      // A zero-width needle inside a range mapping resolves to a single point.
+      if (start[0] !== end[0] || start[1] !== end[1]) {
+        type = 'range';
+        e = rangeOffset(segment, rangeLine, end[0], end[1])!;
+      }
     }
 
-    const s = rangeOffset(segment, rangeLine, start[0], start[1])!;
-    // A zero-width needle inside a range mapping resolves to a single point.
-    if (start[0] === end[0] && start[1] === end[1]) {
-      result.push({
-        type: 'point',
-        generated,
-        sourcesIndex,
-        source,
-        line: s[SOURCE_LINE],
-        column: s[SOURCE_COLUMN],
-        name,
-      });
-      continue;
-    }
-
-    const e = rangeOffset(segment, rangeLine, end[0], end[1])!;
+    const sourcesIndex = segment[SOURCES_INDEX];
     result.push({
-      type: 'range',
-      generated: { start: generated, end: generatedAt(end) },
+      type,
+      generated: { start: at, end: type === 'range' ? generatedAt(end) : at },
       sourcesIndex,
-      source,
+      source: resolvedSources[sourcesIndex],
       start: { line: s[SOURCE_LINE], column: s[SOURCE_COLUMN] },
       end: { line: e[SOURCE_LINE], column: e[SOURCE_COLUMN] },
-      name,
+      name: segment.length === 5 ? names[segment[NAMES_INDEX]] : null,
     });
   }
   return result;

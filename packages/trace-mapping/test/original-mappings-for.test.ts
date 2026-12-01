@@ -48,23 +48,19 @@ function project(from: Pos, to: Pos, p: Pos): Pos {
   );
 }
 
-function startOf(piece: Piece): Pos {
-  return piece.type === 'point' ? piece.generated : piece.generated.start;
-}
-
 function samePos(a: Pos, b: Pos) {
   return a.line === b.line && a.column === b.column;
 }
 
 /** A sourceless mapping: a point to no source. */
-function nullPoint(generated: Pos): Piece {
+function nullPoint(at: Pos): Piece {
   return {
     type: 'point',
-    generated,
+    generated: { start: at, end: at },
     sourcesIndex: null,
     source: null,
-    line: null,
-    column: null,
+    start: null,
+    end: null,
     name: null,
   };
 }
@@ -80,18 +76,13 @@ function chain(layers: TraceMap[], needle: RangeNeedle): Piece[] {
   const pieces = originalMappingsFor(layer, needle);
   if (rest.length === 0) return pieces;
   return pieces.flatMap((p): Piece[] => {
-    if (p.type === 'point') {
-      if (p.line === null) return [p];
-      // Scenario 1/2: a point stays a point, whatever the child has there. If
-      // nothing covers it in the child, it maps to no source.
-      const at = pos(p.line, p.column);
-      const [q] = chain(rest, { start: at, end: at, generated: { start: p.generated } });
-      return [q ?? nullPoint(p.generated)];
-    }
-    // A range result is itself the needle for the next map.
+    if (p.sourcesIndex === null) return [p];
+    // A result is itself the needle for the next map. A point's needle has
+    // zero width, so it stays a point (scenario 1/2), whatever the child has
+    // there.
     const inner = chain(rest, p);
-    // If nothing covers the range's start in the child, it maps to no source.
-    if (inner.length === 0 || !samePos(startOf(inner[0]), p.generated.start)) {
+    // If nothing covers the start in the child, it maps to no source.
+    if (inner.length === 0 || !samePos(inner[0].generated.start, p.generated.start)) {
       inner.unshift(nullPoint(p.generated.start));
     }
     return inner;
@@ -136,24 +127,24 @@ function before(a: Pos, b: Pos) {
 function assertAgrees(pieces: Piece[], needle: RangeNeedle, lookup: (p: Pos) => any) {
   let prevEnd = needle.start;
   for (const piece of pieces) {
-    assert.ok(!before(startOf(piece), prevEnd), 'pieces are ordered and do not overlap');
-    prevEnd = piece.type === 'range' ? piece.generated.end : startOf(piece);
+    assert.ok(!before(piece.generated.start, prevEnd), 'pieces are ordered and do not overlap');
+    prevEnd = piece.generated.end;
   }
   assert.ok(!before(needle.end, prevEnd), 'pieces end inside the needle');
 
   for (const p of positions(needle)) {
     const actual = lookup(p);
     let last: Piece | undefined;
-    for (const piece of pieces) if (!before(p, startOf(piece))) last = piece;
+    for (const piece of pieces) if (!before(p, piece.generated.start)) last = piece;
     const at = `${p.line}:${p.column}`;
 
     let expected: object = { source: null, line: null, column: null, name: null };
     if (last?.type === 'range' && before(p, last.generated.end)) {
       const o = project(last.generated.start, last.start, p);
       expected = { source: last.source, line: o.line, column: o.column, name: last.name };
-    } else if (last?.type === 'point' && last.generated.line === p.line) {
-      const { source, line, column, name } = last;
-      expected = { source, line, column, name };
+    } else if (last?.type === 'point' && last.generated.start.line === p.line) {
+      const { source, start, name } = last;
+      expected = { source, line: start?.line ?? null, column: start?.column ?? null, name };
     }
     assert.deepEqual(actual, expected, at);
   }
@@ -164,7 +155,7 @@ function summary(pieces: Piece[]) {
   const fmt = (p: Pos) => `${p.line}:${p.column}`;
   return pieces.map((p) =>
     p.type === 'point'
-      ? [p.type, fmt(p.generated), p.line === null ? 'null' : fmt(p)]
+      ? [p.type, fmt(p.generated.start), p.start === null ? 'null' : fmt(p.start)]
       : [
           p.type,
           `${fmt(p.generated.start)}-${fmt(p.generated.end)}`,
@@ -384,6 +375,18 @@ describe('originalMappingsFor', () => {
       assert.deepEqual(summary(originalMappingsFor(child, range as RangeNeedle)), [
         ['point', `0:${C + 2}`, `0:${E}`],
         ['range', `0:${C + 6}-0:${C + 8}`, `0:${G}-0:${G + 2}`],
+      ]);
+    });
+
+    it('accepts a point result as the needle, which looks up one position', () => {
+      // [C -> D+7] lands inside the child's range [D+6, D+9) -> [G, G+3).
+      const parent = map([[[C, 0, 0, D + 7]]], [[]]);
+      const [point] = originalMappingsFor(parent, span(pos(0, C), pos(0, C + 8)));
+      // A point is a zero-width range on both sides.
+      assert.deepEqual(point.generated, { start: pos(0, C), end: pos(0, C) });
+      assert.deepEqual([point.start, point.end], [pos(0, D + 7), pos(0, D + 7)]);
+      assert.deepEqual(summary(originalMappingsFor(child, point as RangeNeedle)), [
+        ['point', `0:${C}`, `0:${G + 1}`],
       ]);
     });
   });
