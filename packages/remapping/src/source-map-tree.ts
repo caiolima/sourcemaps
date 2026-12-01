@@ -168,14 +168,14 @@ export function originalPositionFor(
     // Look up the traced position itself, which is offset into the range.
     const at = { line, column };
     const [point] = originalMappingsFor(source.map, { start: at, end: at });
-    if (point.type === 'point' && point.sourcesIndex !== null) {
+    if (point.sourcesIndex !== null) {
       return originalPositionFor(
         gen,
         genLine,
         genCol,
         source.sources[point.sourcesIndex],
-        point.line,
-        point.column,
+        point.start.line,
+        point.start.column,
         point.name ?? name,
       );
     }
@@ -200,16 +200,16 @@ function originalRangeFor(
 
   // Nothing covers the range's start, so end whatever mapping came before it.
   const genStart = needle.generated ? needle.generated.start : needle.start;
-  const first = pieces[0];
-  const firstStart = first && (first.type === 'point' ? first.generated : first.generated.start);
+  const firstStart = pieces[0]?.generated.start;
   if (!firstStart || !samePosition(firstStart, genStart)) {
     maybeAddSegment(gen, genStart.line, genStart.column);
   }
 
   for (const piece of pieces) {
+    const { start } = piece.generated;
     // A sourceless mapping ends the mapping before it.
     if (piece.sourcesIndex === null) {
-      maybeAddSegment(gen, piece.generated.line, piece.generated.column);
+      maybeAddSegment(gen, start.line, start.column);
       continue;
     }
 
@@ -217,8 +217,8 @@ function originalRangeFor(
     const pieceName = piece.name ?? name;
 
     if (piece.type === 'point') {
-      const { line, column } = piece.generated;
-      originalPositionFor(gen, line, column, child, piece.line, piece.column, pieceName);
+      const { line, column } = piece.start;
+      originalPositionFor(gen, start.line, start.column, child, line, column, pieceName);
       continue;
     }
 
@@ -229,7 +229,6 @@ function originalRangeFor(
     }
 
     // gen-mapping's addMapping takes 1-based lines.
-    const { start } = piece.generated;
     maybeAddMapping(gen, {
       generated: { line: start.line + 1, column: start.column },
       source: child.source,
